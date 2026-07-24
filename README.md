@@ -90,17 +90,46 @@ an order (so the order-status endpoint polls) if it reports it saw no API calls.
 account credential*, not a short-lived token — treat `.env.local` as a secret, never commit it, and
 delete it when done. It stays valid until the account re-authenticates.
 
-## Build & run
+## Two ways to run it
+
+The tool logic is identical either way; only where the credential comes from differs.
+
+### 1. Local stdio (single user — you)
 
 ```bash
 npm install
 npm run build
-# stdio MCP server:
 MRD_BEARER=... MRD_API_KEY=... MRD_USER_ID=... node dist/server.js
 ```
 
 Register it with an MCP client (e.g. Claude Code) as a stdio server pointing at `dist/server.js`,
-passing the `MRD_*` env vars.
+passing the `MRD_*` env vars. Credentials come from the environment; nothing leaves your machine.
+
+### 2. Deployed Worker (multi-user — anyone)
+
+A Cloudflare Worker (`src/worker.ts`) serves MCP over `POST /mcp`. It is a **stateless per-user
+replayer**: it stores **no** credential. Each user's own agent captures its own Mr D session (same
+`export-token.js` flow) and **forwards it as `x-mrd-*` headers on every request**. Two different
+users hitting the same URL each act as themselves.
+
+```bash
+npm run worker:dev      # local: wrangler dev  (http://localhost:8787/mcp)
+npm run deploy          # wrangler deploy
+npx wrangler secret put GOOGLE_MAPS_API_KEY   # optional: enables set_delivery_address_by_text
+```
+
+Per-request headers the caller forwards (their own captured session):
+
+| Header | Required | Maps to |
+|---|---|---|
+| `x-mrd-authorization` | yes | Mr D `authorization` (full value incl. `Basic ...`) |
+| `x-mrd-api-key` | yes | `x-api-key` |
+| `x-mrd-user-id` | yes | the `{userId}` path segment |
+| `x-mrd-device-id` / `x-mrd-client-id` / `x-mrd-client-version` / `x-mrd-client-build-number` / `x-mrd-platform-version` / `x-mrd-user-agent` | no | client-fingerprint headers |
+| `x-mrd-allow-payment` | no | **arms `submit_payment` for THIS request only.** `1` = armed. Default LOCKED |
+
+Because arming is a per-request header, one user arming payment can never affect another user's
+calls. There is no server-side credential store and no cross-user state.
 
 ## Placing an order (the gated flow)
 
@@ -117,14 +146,17 @@ set_delivery_address(_by_text) → search_restaurants → get_menu → get_quote
 
 ```
 src/
-  server.ts          MCP server entry + tool registration (safety posture at top)
-  client.ts          token-forwarding transport + auth-from-env
+  server.ts          LOCAL stdio entry — creds from MRD_* env (single user)
+  worker.ts          DEPLOYED Cloudflare Worker — stateless, creds from x-mrd-* headers (multi-user)
+  register.ts        the tool surface as data (one source of truth), shared by both entries
+  client.ts          token-forwarding transport; authFromEnv (stdio) + authFromHeaders (worker)
   tools/
     order-status.ts  get_order_status / track_delivery (read-only)
     menu.ts          set_delivery_address / search_restaurants / get_menu / get_quote
     address.ts       set_delivery_address_by_text (Google Places → lat/lon → auto-address)
     cart.ts          add_to_cart / get_cart / checkout / set_payment_method (no charge)
     payment.ts       prepare_payment / submit_payment (two-lock gate; the only money-moving path)
+wrangler.jsonc       Worker config (no secrets baked in; only optional GOOGLE_MAPS_API_KEY)
 ```
 
 ## Status

@@ -23,8 +23,20 @@ import { z } from "zod";
 import crypto from "node:crypto";
 import { mrdRequest, type MrDAuth } from "../client.js";
 
-/** Is the server armed to actually submit payments? Default: NO. */
-export function paymentArmed(env: NodeJS.ProcessEnv = process.env): boolean {
+/**
+ * Is payment armed for THIS call? Default: NO.
+ *
+ * Accepts an explicit value (the per-request `x-mrd-allow-payment` header on the deployed
+ * multi-user transport) or falls back to the `MRD_ALLOW_PAYMENT` env var (the local stdio
+ * transport). On the deployed server the arming MUST be per-user/per-request — a server-wide env
+ * flag would let one user's arming charge every user — so the request header takes precedence and
+ * the env var is only consulted when no explicit value is passed.
+ */
+export function paymentArmed(
+  allowValue?: string | null,
+  env: NodeJS.ProcessEnv = process.env
+): boolean {
+  if (allowValue !== undefined && allowValue !== null) return allowValue.trim() === "1";
   return env.MRD_ALLOW_PAYMENT?.trim() === "1";
 }
 
@@ -82,17 +94,18 @@ export function confirmTokenFor(orderId: string, body: Record<string, unknown>):
  * prepare_payment — READ-ONLY. Builds the payment body, computes the confirm token, and returns a
  * human-readable summary. Sends NOTHING to Mr D. This is always safe to call.
  */
-export function preparePayment(intent: PaymentIntent) {
+export function preparePayment(intent: PaymentIntent, allowValue?: string | null) {
   const body = buildPaymentBody(intent);
   const confirmToken = confirmTokenFor(intent.orderId, body);
+  const armed = paymentArmed(allowValue);
   return {
     action: "prepare_payment",
     willCharge: true,
     orderId: intent.orderId,
     savedCardUuid: intent.savedCardUuid,
     driverTip: intent.driverTip,
-    armed: paymentArmed(),
-    note: paymentArmed()
+    armed,
+    note: armed
       ? "Server is ARMED (MRD_ALLOW_PAYMENT=1). Calling submit_payment with the confirmToken below WILL place a real, charged order."
       : "Server is NOT armed (MRD_ALLOW_PAYMENT unset). submit_payment will refuse until MRD_ALLOW_PAYMENT=1 is set. No charge is possible right now.",
     confirmToken,
@@ -112,14 +125,14 @@ export async function submitPayment(
   auth: MrDAuth,
   intent: PaymentIntent,
   confirmToken: string,
-  env: NodeJS.ProcessEnv = process.env
+  allowValue?: string | null
 ) {
-  // Lock 1: arming flag.
-  if (!paymentArmed(env)) {
+  // Lock 1: arming flag (per-request header on the deployed transport, or env locally).
+  if (!paymentArmed(allowValue)) {
     throw new PaymentGateError(
-      "Payment is LOCKED. submit_payment refuses because MRD_ALLOW_PAYMENT is not set to 1. " +
-        "No charge was made. To actually place a paid order, set MRD_ALLOW_PAYMENT=1 in the " +
-        "environment AND pass the confirmToken from prepare_payment."
+      "Payment is LOCKED. submit_payment refuses because payment is not armed. No charge was made. " +
+        "To actually place a paid order, arm it (deployed: send header x-mrd-allow-payment: 1; " +
+        "local stdio: set MRD_ALLOW_PAYMENT=1) AND pass the confirmToken from prepare_payment."
     );
   }
   // Lock 2: confirm-token handshake, recomputed from the same intent.

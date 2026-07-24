@@ -1,6 +1,6 @@
 {
   "name": "mr-d-mcp",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "MCP server exposing Mr D food ordering to an agent (search/browse/quote/cart/checkout/pay/track). submit_payment is behind a two-lock gate (confirm-token + MRD_ALLOW_PAYMENT=1); default LOCKED. See README.",
   "type": "module",
@@ -10,15 +10,19 @@
   "scripts": {
     "build": "tsc",
     "dev": "tsc --watch",
-    "start": "node dist/server.js"
+    "start": "node dist/server.js",
+    "deploy": "wrangler deploy",
+    "worker:dev": "wrangler dev"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.29.0",
     "zod": "^3.23.8"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20260722.1",
     "@types/node": "^22.0.0",
     "chrome-remote-interface": "^0.34.0",
-    "typescript": "^5.6.0"
+    "typescript": "^5.6.0",
+    "wrangler": "^4.20.0"
   }
 }
