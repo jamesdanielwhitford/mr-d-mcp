@@ -10,19 +10,15 @@
   "scripts": {
     "build": "tsc",
     "dev": "tsc --watch",
-    "start": "node dist/server.js",
-    "deploy": "wrangler deploy",
-    "worker:dev": "wrangler dev"
+    "start": "node dist/server.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.29.0",
     "zod": "^3.23.8"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20260722.1",
     "@types/node": "^22.0.0",
     "chrome-remote-interface": "^0.34.0",
-    "typescript": "^5.6.0",
-    "wrangler": "^4.20.0"
+    "typescript": "^5.6.0"
   }
 }

@@ -29,47 +29,6 @@ export interface MrDAuth {
 
 export class MrDAuthError extends Error {}
 
-/**
- * Read auth from a set of incoming HTTP headers (the multi-user, deployed transport).
- *
- * The deployed server holds NO credential of its own — each user's agent captures its own Mr D
- * session locally and forwards it on every request. We read the same header set the user's browser
- * sends, under an `x-mrd-` prefix so it survives intermediaries and can't be confused with the
- * server's own auth. The user id comes from `x-mrd-user-id` (the web app scopes the user via URL
- * path, so it isn't in the browser's own headers — the capture step derives it).
- *
- * Throws MrDAuthError if the required pieces are missing, so a caller gets a clear "you didn't
- * forward your credential" message rather than a downstream 401.
- */
-export function authFromHeaders(get: (name: string) => string | null | undefined): MrDAuth {
-  const h = (name: string) => get(name)?.trim() || undefined;
-  const bearer = h("x-mrd-authorization");
-  const apiKey = h("x-mrd-api-key");
-  const userId = h("x-mrd-user-id");
-  const missing: string[] = [];
-  if (!bearer) missing.push("x-mrd-authorization");
-  if (!apiKey) missing.push("x-mrd-api-key");
-  if (!userId) missing.push("x-mrd-user-id");
-  if (missing.length) {
-    throw new MrDAuthError(
-      `Missing forwarded Mr D credential header(s): ${missing.join(", ")}. ` +
-        `Each user's client must capture its own Mr D session (see scripts/export-token.js) and ` +
-        `forward it as x-mrd-* headers on every request. The server stores no credential.`
-    );
-  }
-  return {
-    bearer: bearer!,
-    apiKey: apiKey!,
-    userId: userId!,
-    deviceId: h("x-mrd-device-id"),
-    clientId: h("x-mrd-client-id"),
-    clientVersion: h("x-mrd-client-version"),
-    clientBuildNumber: h("x-mrd-client-build-number"),
-    platformVersion: h("x-mrd-platform-version"),
-    userAgent: h("x-mrd-user-agent"),
-  };
-}
-
 /** Read auth from environment. Throws a clear MrDAuthError if the required pieces are missing. */
 export function authFromEnv(env: NodeJS.ProcessEnv = process.env): MrDAuth {
   const bearer = env.MRD_BEARER?.trim();

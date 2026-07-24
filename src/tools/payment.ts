@@ -26,11 +26,8 @@ import { mrdRequest, type MrDAuth } from "../client.js";
 /**
  * Is payment armed for THIS call? Default: NO.
  *
- * Accepts an explicit value (the per-request `x-mrd-allow-payment` header on the deployed
- * multi-user transport) or falls back to the `MRD_ALLOW_PAYMENT` env var (the local stdio
- * transport). On the deployed server the arming MUST be per-user/per-request — a server-wide env
- * flag would let one user's arming charge every user — so the request header takes precedence and
- * the env var is only consulted when no explicit value is passed.
+ * Reads the arming signal from an explicit value if one is passed, otherwise from the
+ * `MRD_ALLOW_PAYMENT` env var. Armed only when the value is exactly "1"; anything else is LOCKED.
  */
 export function paymentArmed(
   allowValue?: string | null,
@@ -127,12 +124,12 @@ export async function submitPayment(
   confirmToken: string,
   allowValue?: string | null
 ) {
-  // Lock 1: arming flag (per-request header on the deployed transport, or env locally).
+  // Lock 1: arming flag (MRD_ALLOW_PAYMENT=1 in the environment).
   if (!paymentArmed(allowValue)) {
     throw new PaymentGateError(
       "Payment is LOCKED. submit_payment refuses because payment is not armed. No charge was made. " +
-        "To actually place a paid order, arm it (deployed: send header x-mrd-allow-payment: 1; " +
-        "local stdio: set MRD_ALLOW_PAYMENT=1) AND pass the confirmToken from prepare_payment."
+        "To actually place a paid order, set MRD_ALLOW_PAYMENT=1 in the environment AND pass the " +
+        "confirmToken from prepare_payment."
     );
   }
   // Lock 2: confirm-token handshake, recomputed from the same intent.

@@ -1,15 +1,10 @@
 /**
- * Shared tool definitions for both transports (local stdio + deployed Worker).
+ * Tool definitions for the local stdio MCP server.
  *
- * The tool logic is identical everywhere; only where the credential comes from differs. So tools
- * never touch process.env or headers directly — they read from an injected AuthContext:
- *   - stdio  (server.ts): ctx built from MRD_* environment variables (single user, local).
- *   - Worker (worker.ts): ctx built per-request from x-mrd-* headers (each user forwards their own).
- *
- * The deployed server therefore stores NO credential — it replays whatever the caller forwarded.
- *
- * Tools are defined once as plain data (`toolDefs`). `registerTools` adapts them onto an SDK
- * McpServer (stdio); the Worker serves the same list directly as JSON-RPC. One source of truth.
+ * Tools never touch process.env directly — they read the credential from an injected AuthContext
+ * (built in server.ts from the MRD_* environment variables). Keeping auth injected rather than
+ * global keeps the tools pure and easy to test. Tools are defined once as plain data (`toolDefs`);
+ * `registerTools` adapts them onto the SDK McpServer.
  */
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z, type ZodRawShape } from "zod";
@@ -154,7 +149,7 @@ export function toolDefs(ctx: AuthContext): ToolDef[] {
     {
       name: "submit_payment",
       description:
-        "PLACES A REAL CHARGED ORDER. Refuses unless payment is armed (deployed: x-mrd-allow-payment: 1 header; local: MRD_ALLOW_PAYMENT=1) AND a matching confirmToken from prepare_payment is supplied. Default state is LOCKED — no charge possible.",
+        "PLACES A REAL CHARGED ORDER. Refuses unless payment is armed (MRD_ALLOW_PAYMENT=1) AND a matching confirmToken from prepare_payment is supplied. Default state is LOCKED — no charge possible.",
       shape: {
         orderId: z.string(),
         savedCardUuid: z.string(),
@@ -185,22 +180,11 @@ export function toolDefs(ctx: AuthContext): ToolDef[] {
   ];
 }
 
-/** Adapt the shared tool defs onto an SDK McpServer (used by the local stdio transport). */
+/** Adapt the shared tool defs onto an SDK McpServer (the local stdio transport). */
 export function registerTools(server: McpServer, ctx: AuthContext): void {
   for (const def of toolDefs(ctx)) {
     server.tool(def.name, def.description, def.shape, (args: Record<string, unknown>) =>
       toResult(() => def.run(args))
     );
   }
-}
-
-/** Run a tool by name with raw args, returning an MCP tool result. Used by the Worker JSON-RPC path. */
-export async function callToolDef(defs: ToolDef[], name: string, args: Record<string, unknown>): Promise<ToolResult> {
-  const def = defs.find((d) => d.name === name);
-  if (!def) return { content: [{ type: "text", text: `Error: unknown tool '${name}'` }], isError: true };
-  const parsed = z.object(def.shape).safeParse(args ?? {});
-  if (!parsed.success) {
-    return { content: [{ type: "text", text: `Error: invalid arguments — ${parsed.error.message}` }], isError: true };
-  }
-  return toResult(() => def.run(parsed.data as Record<string, unknown>));
 }
