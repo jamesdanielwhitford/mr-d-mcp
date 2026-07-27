@@ -26,6 +26,30 @@ export interface ResolvedPlace {
   lon: number;
   formattedAddress: string;
   placeId: string;
+  /** Structured components Mr D's own endpoints (e.g. landing-items) require alongside lat/lon. */
+  street_number?: string;
+  street_name?: string;
+  suburb?: string;
+  town?: string;
+  postal_code?: string;
+}
+
+interface GoogleAddressComponent {
+  longText?: string;
+  shortText?: string;
+  types?: string[];
+}
+
+/** Map Google's addressComponents (by `types`) onto the fields Mr D's API expects. */
+function extractMrDAddressFields(components: GoogleAddressComponent[] = []) {
+  const byType = (type: string) => components.find((c) => c.types?.includes(type))?.longText;
+  return {
+    street_number: byType("street_number"),
+    street_name: byType("route"),
+    suburb: byType("sublocality") ?? byType("sublocality_level_1") ?? byType("neighborhood"),
+    town: byType("locality") ?? byType("postal_town"),
+    postal_code: byType("postal_code"),
+  };
 }
 
 /** Resolve a free-text street address to coordinates via Google Places Text Search. */
@@ -45,8 +69,9 @@ export async function resolveAddress(
     headers: {
       "content-type": "application/json",
       "X-Goog-Api-Key": key,
-      // Field mask keeps the response (and billing) minimal — just what we need to get coordinates.
-      "X-Goog-FieldMask": "places.id,places.formattedAddress,places.location",
+      // Field mask keeps the response (and billing) minimal — just what we need to get coordinates
+      // plus the structured components Mr D's own API requires (see extractMrDAddressFields).
+      "X-Goog-FieldMask": "places.id,places.formattedAddress,places.location,places.addressComponents",
     },
     body: JSON.stringify({ textQuery: query, maxResultCount: 1 }),
   });
@@ -59,6 +84,7 @@ export async function resolveAddress(
       id?: string;
       formattedAddress?: string;
       location?: { latitude?: number; longitude?: number };
+      addressComponents?: GoogleAddressComponent[];
     }>;
   };
   const place = json.places?.[0];
@@ -67,7 +93,13 @@ export async function resolveAddress(
   if (place == null || lat == null || lon == null) {
     throw new AddressResolveError(`No place found for query: ${query}`);
   }
-  return { lat, lon, formattedAddress: place.formattedAddress ?? query, placeId: place.id ?? "" };
+  return {
+    lat,
+    lon,
+    formattedAddress: place.formattedAddress ?? query,
+    placeId: place.id ?? "",
+    ...extractMrDAddressFields(place.addressComponents),
+  };
 }
 
 /**
@@ -82,5 +114,11 @@ export async function setDeliveryAddressByText(
 ) {
   const place = await resolveAddress(query, env);
   const mrdAddress = await setDeliveryAddress(auth, place.lat, place.lon);
-  return { resolved: place, mrdAddress };
+  const { street_number, street_name, suburb, town, postal_code } = place;
+  return {
+    resolved: place,
+    mrdAddress,
+    // Ready to pass straight into search_restaurants / get_quote / add_to_cart's `address` param.
+    address: { street_number, street_name, suburb, town, postal_code },
+  };
 }

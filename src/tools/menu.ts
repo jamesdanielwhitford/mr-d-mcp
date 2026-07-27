@@ -25,11 +25,24 @@ export async function setDeliveryAddress(auth: MrDAuth, lat: number, lon: number
 export const searchRestaurantsInput = {
   lat: z.number(),
   lon: z.number(),
+  address: z
+    .record(z.unknown())
+    .describe(
+      "Street-level address block (street_number, street_name, suburb, town, postal_code) — required by " +
+        "Mr D's landing-items endpoint alongside lat/lon. Get this from set_delivery_address_by_text, or " +
+        "supply it directly if known."
+    ),
 };
 
-export async function searchRestaurants(auth: MrDAuth, lat: number, lon: number) {
+export async function searchRestaurants(
+  auth: MrDAuth,
+  lat: number,
+  lon: number,
+  address: Record<string, unknown>
+) {
+  const { street_number, street_name, suburb, town, postal_code } = address as Record<string, string | undefined>;
   return mrdRequest(auth, `/landing-items/v7/`, {
-    query: { lat, lon, vertical: "restaurant" },
+    query: { lat, lon, street_number, street_name, suburb, town, postal_code, vertical: "restaurant" },
   });
 }
 

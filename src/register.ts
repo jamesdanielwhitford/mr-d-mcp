@@ -76,9 +76,13 @@ export function toolDefs(ctx: AuthContext): ToolDef[] {
     },
     {
       name: "search_restaurants",
-      description: "List restaurants that deliver to a lat/lon.",
-      shape: { lat: z.number(), lon: z.number() },
-      run: (a) => searchRestaurants(ctx.auth(), a.lat as number, a.lon as number),
+      description:
+        "List restaurants that deliver to a lat/lon. Requires the street-level address block " +
+        "(street_number, street_name, suburb, town, postal_code) alongside lat/lon — Mr D's API " +
+        "rejects requests without it. Get the address block from set_delivery_address_by_text.",
+      shape: { lat: z.number(), lon: z.number(), ...addressShape },
+      run: (a) =>
+        searchRestaurants(ctx.auth(), a.lat as number, a.lon as number, a.address as Record<string, unknown>),
     },
     {
       name: "get_menu",
