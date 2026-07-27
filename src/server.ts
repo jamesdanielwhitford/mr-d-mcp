@@ -16,7 +16,18 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { authFromEnv } from "./client.js";
 import { registerTools } from "./register.js";
 
-const server = new McpServer({ name: "mr-d-mcp", version: "0.3.0" });
+const server = new McpServer(
+  { name: "mr-d-mcp", version: "0.3.0" },
+  {
+    instructions:
+      "Before calling add_to_cart or checkout, show the user the full delivery address you are " +
+      "about to use (street, suburb, town/province, postal code, complex/building info) and get " +
+      "their explicit confirmation that it is correct. The address is fixed onto the cart at " +
+      "add_to_cart time and carried through to the real order created by checkout — a stale or " +
+      "wrong address (e.g. reused from an earlier session) will silently misdeliver a real order. " +
+      "Do not skip this confirmation even though add_to_cart/checkout move no money.",
+  }
+);
 
 registerTools(server, {
   auth: () => authFromEnv(),

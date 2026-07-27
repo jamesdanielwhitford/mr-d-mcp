@@ -117,7 +117,9 @@ export function toolDefs(ctx: AuthContext): ToolDef[] {
         "`address` must be the FULL saved-address shape (geo_location, street_number, street_name, " +
         "suburb, province, postal_code, building_type, complex, label) — the thin object " +
         "set_delivery_address returns is NOT enough and will 422/400. Returns cartId (the response's " +
-        "`uuid` field).",
+        "`uuid` field). BEFORE CALLING: show the user the exact address you're about to pass and get " +
+        "their explicit confirmation it's correct — this address is what checkout will later commit " +
+        "onto a real order, and there is no later step where the agent re-confirms it.",
       shape: { restaurantId: z.number(), menuId: z.number(), ...addressShape, item: cartItemSchema },
       run: (a) =>
         addToCart(
@@ -136,7 +138,11 @@ export function toolDefs(ctx: AuthContext): ToolDef[] {
     },
     {
       name: "checkout",
-      description: "Convert a cart into an order. The order is created UNPAID — this does not charge the card.",
+      description:
+        "Convert a cart into an order. The order is created UNPAID — this does not charge the card. " +
+        "The cart's delivery address becomes the order's delivery address and cannot be changed after " +
+        "this call. If you have not already shown the user this cart's address (via get_cart) and had " +
+        "them confirm it's correct, do that before calling checkout.",
       shape: { cartId: z.string() },
       run: (a) => checkout(ctx.auth(), a.cartId as string),
     },

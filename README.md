@@ -242,6 +242,14 @@ submit_payment(..., confirmToken)                      ONLY charges if MRD_ALLOW
 get_order_status(orderId) / track_delivery(orderId)    poll for payment state, ETA, driver
 ```
 
+**Confirm the address before `add_to_cart`/`checkout`.** The address passed to `add_to_cart` is
+fixed onto the cart and carried through to the real order `checkout` creates — there is no later
+step where it can be corrected. The server's MCP `instructions` and the `add_to_cart`/`checkout`
+tool descriptions both tell a calling agent to show the user the full address (street, suburb,
+town/province, postal code, complex/building info) and get explicit confirmation before either
+call, since a stale address (e.g. reused from an earlier session) will silently misdeliver a real
+order even though no money moves.
+
 **Two different `address` shapes are needed at different steps — verified live, this trips up a
 naive implementation of the flow above:**
 
