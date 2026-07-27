@@ -215,16 +215,17 @@ A full quit-and-reopen of the app itself is required.
 High-level order of tool calls, with what each one needs from the previous step's output:
 
 ```
-set_delivery_address(lat, lon)                       returns an address block
-  or set_delivery_address_by_text(query)              (needs GOOGLE_MAPS_API_KEY)
-       ↓ (address block feeds get_quote / add_to_cart)
-search_restaurants(lat, lon)                          returns restaurants, each with menu id(s)
+set_delivery_address(lat, lon)                       resolves the session's delivery point (thin
+  or set_delivery_address_by_text(query)              response — does NOT feed get_quote/add_to_cart,
+                                                       see the address warning below)
+       ↓
+search_restaurants(lat, lon, address)                 returns restaurants, each with id + menu_id
        ↓ (pick a restaurantId + menuId)
 get_menu(menuId)                                       returns items with section_id/item_id/variant_id
        ↓ (pick items, build cartItem objects)
 get_quote(restaurantId, menuId, items, address)        optional — price without committing
        ↓
-add_to_cart(restaurantId, menuId, address, item)       returns a cartId
+add_to_cart(restaurantId, menuId, address, item)       returns a cartId (the response's `uuid`)
        ↓ (repeat add_to_cart per item; get_cart(cartId) to review)
 checkout(cartId)                                       order now exists, UNPAID — returns orderId
        ↓
@@ -237,14 +238,29 @@ submit_payment(..., confirmToken)                      ONLY charges if MRD_ALLOW
 get_order_status(orderId) / track_delivery(orderId)    poll for payment state, ETA, driver
 ```
 
+**Two different `address` shapes are needed at different steps — verified live, this trips up a
+naive implementation of the flow above:**
+
+- `search_restaurants` wants the **thin** shape: `street_number`, `street_name`, `suburb`, `town`,
+  `postal_code` (plus `lat`/`lon` as separate top-level params, not inside `address`).
+- `get_quote` and `add_to_cart` want the **full saved-address** shape instead: `geo_location: {lat,
+  lon}`, `street_number`, `street_name`, `suburb`, `province`, `postal_code`, `building_type`,
+  `complex`, `label`. Missing `geo_location` 422s with a named-field error; missing the rest 400s
+  with an opaque `VALIDATION_FAILURE` and no field-level detail.
+
+Neither `set_delivery_address` nor `set_delivery_address_by_text` currently returns the full shape
+`get_quote`/`add_to_cart` need — there is no endpoint in this API surface that hands it back. In
+practice you either already know your own saved address's full shape (as an account holder would),
+or you read it once from real browser traffic the way this repo's capture tooling does elsewhere.
+
 ### Example: browsing menus and restaurants only (no cart, no order — fully safe)
 
 This subset needs no arming flag and creates nothing server-side:
 
 1. `set_delivery_address({ lat: -33.9249, lon: 18.4241 })` (or `set_delivery_address_by_text({ query: "..." })`)
-2. `search_restaurants({ lat: -33.9249, lon: 18.4241 })` — note a restaurant's `menuId` from the response
+2. `search_restaurants({ lat: -33.9249, lon: 18.4241, address: { street_number, street_name, suburb, town, postal_code } })` — note a restaurant's `id`/`menu_id` from the response
 3. `get_menu({ menuId })` — note `section_id` / `item_id` / `variant_id` for items you want
-4. `get_quote({ restaurantId, menuId, items: [{ section_id, item_id, variant_id, quantity: 1 }], address })`
+4. `get_quote({ restaurantId, menuId, items: [{ section_id, item_id, variant_id, quantity: 1 }], address })` — here `address` needs the full shape (see the address warning above), not the thin one from step 2
 
 ### Example: checking an existing order
 

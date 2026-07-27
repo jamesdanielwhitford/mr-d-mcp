@@ -1,10 +1,13 @@
 /**
  * Cart + checkout mutations (state-changing, but NOT payment).
  *
- * Endpoints (captured sessions 038-039, see mr-d-api-reverse-engineering.md):
- *   add_to_cart        -> POST ca-api.mrdfood.com/restaurant/v3/cart              (create cart)
- *                    then POST ca-api.mrdfood.com/restaurant/v3/cart/{cartId}/items  (add item)
- *   get_cart           -> GET  ca-api.mrdfood.com/restaurant/v3/cart/{cartId}
+ * Endpoints (captured sessions 038-039; add_to_cart's exact body re-verified live this session —
+ * see menu.ts's header comment for the parallel note on get_quote/search_restaurants):
+ *   add_to_cart        -> POST ca-api.mrdfood.com/restaurant/v3/cart  (create cart WITH the item
+ *                          already in the body — same shape as get_quote minus ?quote=true). The
+ *                          response's cart id is under `uuid`, NOT `id` — a prior version of this
+ *                          code read `id` and always failed with "no cart id returned".
+ *   get_cart           -> GET  ca-api.mrdfood.com/restaurant/v3/cart/{cartId}   (cartId = that uuid)
  *   checkout           -> POST ca-api.mrdfood.com/restaurant/v3/cart/{cartId}/checkout  (body {})
  *   set_payment_method -> POST ca-api.mrdfood.com/restaurant/v4/orders/{orderId}/payment_methods
  *
@@ -19,7 +22,7 @@ import { cartItemSchema } from "./menu.js";
 
 const CART_BASE = "/restaurant/v3/cart";
 
-/** Create a cart for a restaurant+address, then add one item with its required modifiers. */
+/** Create a cart for a restaurant+address with one item, then add any further items to it. */
 export async function addToCart(
   auth: MrDAuth,
   restaurantId: number,
@@ -27,38 +30,36 @@ export async function addToCart(
   address: Record<string, unknown>,
   item: z.infer<typeof cartItemSchema>
 ) {
-  // 1. Create the cart. The captured create body is cart_type + menu_id + restaurant + customer.
-  const cart = await mrdRequest<{ id?: string }>(auth, CART_BASE, {
+  // 1. Create the cart WITH the item already in the body — same shape as get_quote (menu.ts) minus
+  // `?quote=true`. Captured live: the real create-cart response's cart id is under `uuid`, not `id`,
+  // and the item is already present in the returned `items` array — a single call is enough to get
+  // an order-ready cart. (The web app also calls POST .../items afterward when the user adds a
+  // *second* item to an existing cart; that path isn't needed for the first item.)
+  const cart = await mrdRequest<{ uuid?: string }>(auth, CART_BASE, {
     ca: true,
     method: "POST",
     body: {
-      cart_type: "RestaurantCart",
-      menu_id: menuId,
       restaurant: { id: restaurantId },
+      menu_id: menuId,
+      items: [
+        {
+          section_id: item.section_id,
+          item_id: item.item_id,
+          variant_id: item.variant_id,
+          quantity: item.quantity,
+          options: item.options,
+          extras: item.extras,
+          addons: item.addons,
+        },
+      ],
       customer: { address },
     },
   });
-  const cartId = cart?.id;
+  const cartId = cart?.uuid;
   if (!cartId) {
-    throw new Error("Cart creation returned no cart id; cannot add item.");
+    throw new Error("Cart creation returned no cart uuid; cannot proceed.");
   }
-  // 2. Add the item. The `options` array carries required modifiers (e.g. protein choice).
-  const withItem = await mrdRequest(auth, `${CART_BASE}/${cartId}/items`, {
-    ca: true,
-    method: "POST",
-    body: {
-      restaurant_id: restaurantId,
-      menu_id: menuId,
-      section_id: item.section_id,
-      item_id: item.item_id,
-      variant_id: item.variant_id,
-      quantity: item.quantity,
-      options: item.options,
-      extras: item.extras,
-      addons: item.addons,
-    },
-  });
-  return { cartId, cart: withItem };
+  return { cartId, cart };
 }
 
 /** Read the current cart contents + totals. Pure read. */

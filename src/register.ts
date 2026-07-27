@@ -94,7 +94,11 @@ export function toolDefs(ctx: AuthContext): ToolDef[] {
     },
     {
       name: "get_quote",
-      description: "Price a prospective cart WITHOUT committing anything (no cart or order is created).",
+      description:
+        "Price a prospective cart WITHOUT committing anything (no cart or order is created). " +
+        "`address` must be the FULL saved-address shape (geo_location, street_number, street_name, " +
+        "suburb, province, postal_code, building_type, complex, label) — the thin object " +
+        "set_delivery_address returns is NOT enough and will 422/400.",
       shape: { restaurantId: z.number(), menuId: z.number(), items: z.array(cartItemSchema), ...addressShape },
       run: (a) =>
         getQuote(
@@ -108,7 +112,12 @@ export function toolDefs(ctx: AuthContext): ToolDef[] {
     // ---- Cart + checkout (mutating, but NO charge) ----
     {
       name: "add_to_cart",
-      description: "Create a cart and add one item with its required modifiers. Creates a cart; moves no money.",
+      description:
+        "Create a cart and add one item with its required modifiers. Creates a cart; moves no money. " +
+        "`address` must be the FULL saved-address shape (geo_location, street_number, street_name, " +
+        "suburb, province, postal_code, building_type, complex, label) — the thin object " +
+        "set_delivery_address returns is NOT enough and will 422/400. Returns cartId (the response's " +
+        "`uuid` field).",
       shape: { restaurantId: z.number(), menuId: z.number(), ...addressShape, item: cartItemSchema },
       run: (a) =>
         addToCart(

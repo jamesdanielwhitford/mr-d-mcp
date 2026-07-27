@@ -17,6 +17,16 @@
  * fields (street_number, street_name, suburb, town, postal_code) are sent alongside lat/lon/vertical
  * — lat/lon alone is not enough, confirmed against live browser traffic.
  *
+ * get_quote / add_to_cart address note (verified live this session): the `address` they need is
+ * NOT what set_delivery_address returns (that's just { saved_address_label, geo_location, vertical }
+ * — no street fields at all). The real API wants the FULL saved-address shape used elsewhere in this
+ * account: { geo_location: {lat, lon}, street_number, street_name, suburb, province, postal_code,
+ * building_type, complex, label }. Passing only street_number/street_name/suburb/town/postal_code
+ * (search_restaurants' shape) 422s with "geo_location: Field required"; passing geo_location alone
+ * without province/building_type/complex/label 400s with an opaque VALIDATION_FAILURE and no field
+ * detail. There's no endpoint in this API surface that hands back that full shape — it has to be
+ * assembled by the caller (or read once from a real browser session, as done to unblock this).
+ *
  * All are safe: nothing here creates a cart, an order, or a charge. get_quote uses the documented
  * ?quote=true form that returns pricing without committing anything.
  */
