@@ -1,11 +1,21 @@
 /**
  * Read-only discovery + browse, plus a no-commit price quote.
  *
- * Endpoints (confirmed sessions 038-039):
+ * Endpoints (confirmed sessions 038-039, plus this-session live capture for search_restaurants):
  *   set_delivery_address -> GET api.mrdfood.com/auto-address/?lat&lon
- *   search_restaurants   -> GET api.mrdfood.com/landing-items/v7/?lat&lon&vertical=restaurant
+ *   search_restaurants   -> GET api.mrdfood.com/landing-items/v3/restaurants/dynamic
+ *                            GET api.mrdfood.com/landing-items/v3/restaurants/semi_static
  *   get_menu             -> GET api.mrdfood.com/v2/menus/{menuId}?flattened=true
  *   get_quote            -> POST ca-api.mrdfood.com/restaurant/v3/cart?quote=true  (prices only, no cart created)
+ *
+ * search_restaurants note: /landing-items/v7/ (the original guess) only returns a *landing-page
+ * layout* — a list of further sub-endpoint URLs, no restaurant data. The real web app calls several
+ * of those sub-endpoints and merges them client-side. Of those, `dynamic` (id, menu_id, open/online,
+ * distance, ratings) and `semi_static` (name, full address, images) are the two that together give a
+ * usable restaurant record; both list the same restaurant `id`s, so this merges them by id. Also,
+ * ALL landing-items endpoints (v7 included) 400 with INVALID_INPUT unless the street-level address
+ * fields (street_number, street_name, suburb, town, postal_code) are sent alongside lat/lon/vertical
+ * — lat/lon alone is not enough, confirmed against live browser traffic.
  *
  * All are safe: nothing here creates a cart, an order, or a charge. get_quote uses the documented
  * ?quote=true form that returns pricing without committing anything.
@@ -41,9 +51,26 @@ export async function searchRestaurants(
   address: Record<string, unknown>
 ) {
   const { street_number, street_name, suburb, town, postal_code } = address as Record<string, string | undefined>;
-  return mrdRequest(auth, `/landing-items/v7/`, {
-    query: { lat, lon, street_number, street_name, suburb, town, postal_code, vertical: "restaurant" },
-  });
+  const query = { lat, lon, street_number, street_name, suburb, town, postal_code, vertical: "restaurant" };
+
+  const [dynamicRes, semiStaticRes] = await Promise.all([
+    mrdRequest<{ dynamic?: Array<Record<string, unknown>> }>(auth, `/landing-items/v3/restaurants/dynamic`, {
+      query,
+    }),
+    mrdRequest<{ semi_static?: Array<Record<string, unknown>> }>(
+      auth,
+      `/landing-items/v3/restaurants/semi_static`,
+      { query }
+    ),
+  ]);
+
+  const byId = new Map<unknown, Record<string, unknown>>();
+  for (const r of semiStaticRes.semi_static ?? []) byId.set(r.id, { ...r });
+  for (const r of dynamicRes.dynamic ?? []) {
+    const existing = byId.get(r.id);
+    byId.set(r.id, existing ? { ...existing, ...r } : { ...r });
+  }
+  return { restaurants: [...byId.values()] };
 }
 
 export const getMenuInput = {

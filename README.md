@@ -82,32 +82,40 @@ already logged into, so a real human has to complete the Mr D login (including a
 If you are an agent setting this up: **stop and ask the user to do the two manual steps below** —
 launching a debuggable Chrome and logging into mrd.com — you cannot do either yourself.
 
-**1. Ask the user to start a CDP-exposed Chrome and log in.**
+**1. Start a CDP-exposed Chrome yourself, then ask the user to log in.**
 
-Ask them to run this in their own terminal (macOS example; adjust the binary path per OS):
+Launching Chrome is just spawning a process — an agent can and should run this itself rather than
+asking the human to open a terminal (macOS example; adjust the binary path per OS):
 
 ```bash
 "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
   --remote-debugging-port=18800 \
   --user-data-dir="$(mktemp -d)" \
-  https://mrd.com
+  https://mrd.com > /tmp/mrd-chrome-launch.log 2>&1 &
+disown
 ```
 
 - `--remote-debugging-port=18800` is what `scripts/export-token.js` connects to by default.
 - `--user-data-dir` with a fresh temp dir avoids colliding with the user's normal Chrome profile
   (a normal already-running Chrome window does **not** have the debug port open — it has to be
   launched fresh with this flag, or their regular Chrome closed first and relaunched with it).
-- Tell the user to **log into their real Mr D account in that window** (email/password, OTP —
-  whatever their account needs) and leave the tab open on mrd.com.
-- Ask them to open something that triggers order-status polling if capture fails below — e.g. the
-  Orders tab, or any past/active order's detail view. The capture script needs to observe at least
-  one authenticated API call, and the order-detail view polls automatically every ~1.5s.
-
-You can sanity-check the debug port is reachable before running the capture script:
-
-```bash
-curl -s http://127.0.0.1:18800/json/version | head -1   # should return browser/JSON metadata, not a connection error
-```
+- Verify the debug port came up before telling the user anything:
+  ```bash
+  curl -s http://127.0.0.1:18800/json/version | head -1   # should return browser/JSON metadata, not a connection error
+  ```
+- What the agent CANNOT do, and must ask the human for: logging in. Tell the user to switch to that
+  new Chrome window and **log into their real Mr D account** (email/password, OTP — whatever their
+  account needs), then leave the tab open on mrd.com. An agent has no way to type credentials into
+  that window and should not try.
+- Once the user confirms they're logged in, ask them to click into an order detail page —
+  specifically a URL like `.../restaurant/order/{id}/details`, from Orders → any past or active
+  order. The capture script listens for that view's automatic ~1.5s status poll to observe an
+  authenticated request; the Orders *list* page alone does not poll and will not work.
+- **Also ask them to keep that Chrome window focused/foregrounded**, not just open. Chrome
+  throttles or pauses JS timers on background tabs, which silently stops the poll (and hence the
+  capture) even on the right page — this is the single most common cause of the capture script
+  timing out. If a capture attempt times out, the fix is almost always "click the Chrome window to
+  bring it to the front and make sure you're on an order-detail page," not "something is broken."
 
 **2. Capture the headers.**
 
@@ -159,22 +167,48 @@ node dist/server.js
 ### Registering with an MCP client (e.g. Claude Code)
 
 Add it as a local stdio server, pointing at the built entry point with the env vars from
-`.env.local` passed through. Example `claude mcp add` invocation:
+`.env.local` passed through.
+
+**Prefer scope `user`** (`-s user`) over the default `local` scope — `local` registrations are tied
+to whatever directory you happened to run `claude mcp add` from, so the tools silently disappear the
+moment your MCP client's working directory differs (e.g. a fresh session started elsewhere). `user`
+scope makes the server available regardless of cwd.
+
+**Watch what you pass as argv.** `claude mcp add` always echoes back the full command it registered
+— including every `-e`/inline env value — as confirmation output. Since `MRD_BEARER` is a
+near-static account credential (see the security note above), that confirmation line prints your
+credential in plaintext to whatever terminal/log/agent-transcript is watching. Avoid inlining the
+`MRD_*` values directly in the `claude mcp add` invocation; instead point the server's `command` at
+a tiny wrapper script that sources `.env.local` itself, so no secret ever appears in argv or in that
+confirmation output:
 
 ```bash
-claude mcp add mr-d -- env \
-  MRD_BEARER="$MRD_BEARER" MRD_API_KEY="$MRD_API_KEY" MRD_USER_ID="$MRD_USER_ID" \
-  node "$(pwd)/dist/server.js"
+# scripts/run-server.sh (already in this repo)
+#!/usr/bin/env bash
+cd "$(dirname "$0")/.."
+set -a; source .env.local; set +a
+exec node dist/server.js
 ```
 
-(Run this after `source .env.local` so the `$MRD_*` values are populated. Add
-`GOOGLE_MAPS_API_KEY=...` too if you want `set_delivery_address_by_text` available.) Or configure
-it manually in your client's MCP config with `command: node`, `args: ["<repo>/dist/server.js"]`,
-and `env` set to the `MRD_*` values.
+```bash
+chmod +x scripts/run-server.sh
+claude mcp add -s user mr-d -- "$(pwd)/scripts/run-server.sh"
+```
+
+That registration command contains no secret at all — safe to run, log, or paste anywhere. If you'd
+rather register manually, configure your client's MCP config with `command` pointing at
+`scripts/run-server.sh` (or `node dist/server.js` with `env` set from `.env.local`'s contents, not
+typed inline).
 
 Optional env vars (`MRD_DEVICE_ID`, `MRD_CLIENT_ID`, `MRD_CLIENT_VERSION`,
 `MRD_CLIENT_BUILD_NUMBER`, `MRD_PLATFORM_VERSION`, `MRD_USER_AGENT`) are captured automatically by
 `export-token.js` when present in the browser traffic — no need to set them by hand.
+
+**After registering, or after rebuilding `dist/` for any reason (including pulling a fix to this
+server), fully quit and relaunch your MCP client.** Claude Code (and most MCP clients) spawn each
+stdio server process once at startup and don't reload it on `cd` or on a new conversation/tab — a
+new chat in the same running app will NOT see a newly-registered server or a newly-built `dist/`.
+A full quit-and-reopen of the app itself is required.
 
 ## Placing an order (the gated flow)
 

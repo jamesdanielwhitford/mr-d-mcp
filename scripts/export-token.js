@@ -86,15 +86,32 @@ async function main() {
   // The order-details view polls GET .../orders/{id} on its own timer (~1.5s), and THAT request
   // carries the real Bearer + fingerprint set. Rather than synthesise a call, just wait for the
   // natural poll. If the current view doesn't poll, the operator is told to open an order.
+  //
+  // Chrome throttles/pauses timers on background (unfocused, non-visible) tabs, which stops the
+  // poll from firing at all even on the right view — this is the #1 real-world cause of a timeout
+  // here, more often than being on the wrong page. Page.bringToFront forces the target tab to the
+  // foreground so its poll timer runs at normal speed, without requiring the operator to
+  // separately remember to click the window.
+  try {
+    await client.Page.bringToFront();
+  } catch {
+    // Non-fatal — some CDP builds lack this; the operator can still foreground it manually.
+  }
+
   const t0 = Date.now();
   const haveAll = () => captured["authorization"] && captured["x-api-key"] && (captured["x-user-id"] || derivedUserId);
-  while (!haveAll() && Date.now() - t0 < 12000) await new Promise((r) => setTimeout(r, 300));
+  while (!haveAll() && Date.now() - t0 < 20000) await new Promise((r) => setTimeout(r, 300));
   await client.close();
 
   if (!captured["authorization"]) {
     console.error(
-      "Could not capture auth headers in 12s. The tab may not be emitting API calls on this view — " +
-        "click around mrd.com (e.g. open Orders) and re-run."
+      "Could not capture auth headers in 20s. Two likely causes:\n" +
+        "  1. The tab isn't on an order-detail view (.../restaurant/order/{id}/details) — that view's\n" +
+        "     ~1.5s status poll is what this script listens for. Open Orders, then click into any past\n" +
+        "     or active order's detail page.\n" +
+        "  2. The tab is in the background — Chrome slows/pauses timers on unfocused tabs, so even the\n" +
+        "     right page may stop polling. Click the Chrome window to bring it to the foreground.\n" +
+        "Then re-run this script."
     );
     process.exit(1);
   }
