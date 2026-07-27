@@ -24,6 +24,23 @@ import crypto from "node:crypto";
 import { mrdRequest, type MrDAuth } from "../client.js";
 
 /**
+ * List saved cards on the account. Pure read — never returns card numbers in full, only Mr D's
+ * own masked `card_number` (e.g. "517992xxxxxx8910"). This is the source for `savedCardUuid`
+ * (returned here as `_uuid`), which prepare_payment/submit_payment require as input.
+ *
+ * Captured live 2026-07-27 from the real checkout payment-method screen's own network traffic
+ * (same method as the session-039 saved_card_uuid finding, generalized into a real tool instead of
+ * a one-off manual read): GET api.mrdfood.com/v3/users/{userId}/saved_cards?provider=all.
+ */
+export async function listSavedCards(auth: MrDAuth) {
+  return mrdRequest<{ items: unknown[]; total: number }>(
+    auth,
+    `/v3/users/${auth.userId}/saved_cards`,
+    { query: { provider: "all" } }
+  );
+}
+
+/**
  * Is payment armed for THIS call? Default: NO.
  *
  * Reads the arming signal from an explicit value if one is passed, otherwise from the

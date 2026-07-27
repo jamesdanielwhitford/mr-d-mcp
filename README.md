@@ -23,6 +23,7 @@ This server exposes the **full** order flow. Tools:
 | `get_cart` | Read a cart's contents/totals | no |
 | `checkout` | Convert a cart into an **unpaid** order | no |
 | `set_payment_method` | Register/select supported payment methods on an order | no |
+| `list_saved_cards` | List saved cards on the account (masked number, scheme, expiry, `_uuid`) | no |
 | `prepare_payment` | **Read-only.** Build the payment request, return a `confirmToken`. Sends nothing | no |
 | `submit_payment` | **Places a real charged order** — behind the two-lock gate below | **YES (gated)** |
 | `get_order_status` | Read an existing order's payment state, totals, ETA | no |
@@ -233,8 +234,10 @@ add_to_cart(restaurantId, menuId, address, item)       returns a cartId (the res
        ↓ (repeat add_to_cart per item; get_cart(cartId) to review)
 checkout(cartId)                                       order now exists, UNPAID — returns orderId
        ↓
-set_payment_method(orderId)                            returns available saved cards (savedCardUuid)
+set_payment_method(orderId)                            registers supported payment methods on the order
        ↓
+list_saved_cards()                                     returns saved cards, each with a `_uuid`
+       ↓ (pick a card's `_uuid` as savedCardUuid — prefer the one with is_default: true)
 prepare_payment(orderId, savedCardUuid, address, ...)  READ-ONLY — returns a confirmToken, charges nothing
        ↓
 submit_payment(..., confirmToken)                      ONLY charges if MRD_ALLOW_PAYMENT=1 AND token matches
@@ -300,7 +303,7 @@ src/
     menu.ts          set_delivery_address / search_restaurants / get_menu / get_quote
     address.ts       set_delivery_address_by_text (Google Places → lat/lon → auto-address)
     cart.ts          add_to_cart / get_cart / checkout / set_payment_method (no charge)
-    payment.ts       prepare_payment / submit_payment (two-lock gate; the only money-moving path)
+    payment.ts       list_saved_cards / prepare_payment / submit_payment (two-lock gate; the only money-moving path)
 ```
 
 ## Status

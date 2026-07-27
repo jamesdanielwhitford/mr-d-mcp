@@ -13,7 +13,13 @@ import { getOrderStatus, trackDelivery } from "./tools/order-status.js";
 import { setDeliveryAddress, searchRestaurants, getMenu, getQuote, cartItemSchema } from "./tools/menu.js";
 import { setDeliveryAddressByText } from "./tools/address.js";
 import { addToCart, getCart, checkout, setPaymentMethod } from "./tools/cart.js";
-import { preparePayment, submitPayment, paymentIntentSchema, PaymentGateError } from "./tools/payment.js";
+import {
+  preparePayment,
+  submitPayment,
+  paymentIntentSchema,
+  PaymentGateError,
+  listSavedCards,
+} from "./tools/payment.js";
 
 /** Where a given request's credential + payment-arm signal come from. */
 export interface AuthContext {
@@ -153,6 +159,15 @@ export function toolDefs(ctx: AuthContext): ToolDef[] {
       run: (a) => setPaymentMethod(ctx.auth(), a.orderId as string),
     },
     // ---- Payment (the two-lock gate) ----
+    {
+      name: "list_saved_cards",
+      description:
+        "List saved cards on the account (masked card number, scheme, expiry, default flag). " +
+        "Read-only, no charge. Use this to get the savedCardUuid (returned as `_uuid`) that " +
+        "prepare_payment/submit_payment require — never ask the user for a card number.",
+      shape: {},
+      run: () => listSavedCards(ctx.auth()),
+    },
     {
       name: "prepare_payment",
       description:
