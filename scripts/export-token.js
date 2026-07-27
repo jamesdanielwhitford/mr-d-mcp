@@ -4,8 +4,13 @@
  *
  * Passive capture only: it attaches to the running browser's CDP endpoint, watches the page's OWN
  * requests to *.mrdfood.com, and lifts the auth headers off one of them. It never forges or guesses
- * anything. Writes them as MRD_* shell exports to mr-d-mcp/.env.local (gitignored) and DOES NOT
- * print the bearer token to stdout.
+ * anything, and never types credentials or clicks anything the user hasn't already reached by
+ * logging in themselves. Writes them as MRD_* shell exports to mr-d-mcp/.env.local (gitignored) and
+ * DOES NOT print the bearer token to stdout.
+ *
+ * If the attached tab isn't already on an order-detail page, this navigates it there itself
+ * (/profile/orders -> first order's /restaurant/order/{id}/details link) rather than asking the
+ * operator to click through manually.
  *
  * Usage:
  *   node scripts/export-token.js [cdpHost:port]   # default 127.0.0.1:18800
@@ -56,9 +61,53 @@ async function main() {
   }
   console.error("Attaching to:", page.url);
   const client = await CDP({ host: HOST, port: PORT, target: page.webSocketDebuggerUrl });
-  const { Network, Runtime } = client;
+  const { Network, Runtime, Page } = client;
   await Network.enable();
   await Runtime.enable();
+  await Page.enable();
+
+  try {
+    await Page.bringToFront();
+  } catch {
+    // Non-fatal — some CDP builds lack this; the reload below still works either way.
+  }
+
+  // The order-detail view is what carries authenticated api.mrdfood.com/ca-api.mrdfood.com
+  // requests. If the tab isn't already there, navigate it ourselves: /profile/orders lists past
+  // orders, and its first order link is .../restaurant/order/{id}/details. This only follows a
+  // link the logged-in user's own account already renders — it doesn't guess or type anything.
+  let targetUrl = page.url;
+  if (!/\/restaurant\/order\/\d+\/details/.test(targetUrl)) {
+    console.error("Tab isn't on an order-detail page — navigating via /profile/orders...");
+    await Page.navigate({ url: "https://www.mrd.com/profile/orders" });
+    await Page.loadEventFired();
+    // The orders list is client-rendered; give it a moment to hydrate before reading links.
+    let orderHref = null;
+    const t0 = Date.now();
+    while (!orderHref && Date.now() - t0 < 10000) {
+      const result = await Runtime.evaluate({
+        expression: `(() => {
+          const a = document.querySelector('a[href*="/restaurant/order/"][href*="/details"]');
+          return a ? a.getAttribute('href') : null;
+        })()`,
+        returnByValue: true,
+      });
+      orderHref = result.result.value;
+      if (!orderHref) await new Promise((r) => setTimeout(r, 500));
+    }
+    if (!orderHref) {
+      console.error(
+        "Could not find any order on /profile/orders to open. If this account has no past or\n" +
+          "active orders, open one manually (Orders -> any order's detail page) and re-run."
+      );
+      await client.close();
+      process.exit(1);
+    }
+    targetUrl = new URL(orderHref, "https://www.mrd.com").toString();
+    console.error("Found order, navigating to:", targetUrl);
+    await Page.navigate({ url: targetUrl });
+    await Page.loadEventFired();
+  }
 
   // Accumulate headers across several requests — different endpoints carry different subsets.
   // Also derive x-user-id from a user-scoped URL (/v3/users/{id}/...) if no header supplies it.
@@ -79,38 +128,31 @@ async function main() {
     if (m && !derivedUserId) derivedUserId = m[1];
   });
 
-  // Actively trigger an API call from inside the page so we reliably see a Bearer-authed request
-  // to api.mrdfood.com (the order-status poll only fires on some views). This uses the page's own
-  // fetch — its interceptors attach the real Bearer + fingerprint headers, which we then capture.
-  // The user id, if not already known, is read from the current order URL.
-  // The order-details view polls GET .../orders/{id} on its own timer (~1.5s), and THAT request
-  // carries the real Bearer + fingerprint set. Rather than synthesise a call, just wait for the
-  // natural poll. If the current view doesn't poll, the operator is told to open an order.
-  //
-  // Chrome throttles/pauses timers on background (unfocused, non-visible) tabs, which stops the
-  // poll from firing at all even on the right view — this is the #1 real-world cause of a timeout
-  // here, more often than being on the wrong page. Page.bringToFront forces the target tab to the
-  // foreground so its poll timer runs at normal speed, without requiring the operator to
-  // separately remember to click the window.
+  // Watch THEN reload, not the other way around. The order-detail view's status poll interval
+  // isn't reliably ~1.5s in practice — waiting passively for it to fire can miss the window
+  // entirely. Reloading the page (with the listener already attached) forces an immediate burst
+  // of authenticated requests instead of gambling on the timer.
   try {
-    await client.Page.bringToFront();
+    await Page.bringToFront();
   } catch {
-    // Non-fatal — some CDP builds lack this; the operator can still foreground it manually.
+    // Non-fatal.
   }
+  console.error("Reloading order-detail page to force fresh authenticated requests...");
+  await Page.navigate({ url: targetUrl });
 
-  const t0 = Date.now();
+  const t0b = Date.now();
   const haveAll = () => captured["authorization"] && captured["x-api-key"] && (captured["x-user-id"] || derivedUserId);
-  while (!haveAll() && Date.now() - t0 < 20000) await new Promise((r) => setTimeout(r, 300));
+  while (!haveAll() && Date.now() - t0b < 20000) await new Promise((r) => setTimeout(r, 300));
   await client.close();
 
   if (!captured["authorization"]) {
     console.error(
-      "Could not capture auth headers in 20s. Two likely causes:\n" +
-        "  1. The tab isn't on an order-detail view (.../restaurant/order/{id}/details) — that view's\n" +
-        "     ~1.5s status poll is what this script listens for. Open Orders, then click into any past\n" +
-        "     or active order's detail page.\n" +
-        "  2. The tab is in the background — Chrome slows/pauses timers on unfocused tabs, so even the\n" +
-        "     right page may stop polling. Click the Chrome window to bring it to the foreground.\n" +
+      "Could not capture auth headers in 20s after reloading an order-detail page. Two likely\n" +
+        "causes:\n" +
+        "  1. This account has no orders, so the order-detail view never loaded real order data.\n" +
+        "  2. The tab is in the background — Chrome slows/pauses timers on unfocused tabs, even\n" +
+        "     right after Page.bringToFront(). Click the Chrome window to bring it to the\n" +
+        "     foreground yourself, then re-run.\n" +
         "Then re-run this script."
     );
     process.exit(1);

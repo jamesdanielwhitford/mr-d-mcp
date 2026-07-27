@@ -107,15 +107,14 @@ disown
   new Chrome window and **log into their real Mr D account** (email/password, OTP — whatever their
   account needs), then leave the tab open on mrd.com. An agent has no way to type credentials into
   that window and should not try.
-- Once the user confirms they're logged in, ask them to click into an order detail page —
-  specifically a URL like `.../restaurant/order/{id}/details`, from Orders → any past or active
-  order. The capture script listens for that view's automatic ~1.5s status poll to observe an
-  authenticated request; the Orders *list* page alone does not poll and will not work.
-- **Also ask them to keep that Chrome window focused/foregrounded**, not just open. Chrome
-  throttles or pauses JS timers on background tabs, which silently stops the poll (and hence the
-  capture) even on the right page — this is the single most common cause of the capture script
-  timing out. If a capture attempt times out, the fix is almost always "click the Chrome window to
-  bring it to the front and make sure you're on an order-detail page," not "something is broken."
+- That's the only manual step. Once the user confirms they're logged in, `export-token.js` (below)
+  navigates the tab itself — via `/profile/orders` to that account's own first order's detail page
+  — and reloads it to capture the auth headers. It never needs the user to click into an order
+  manually, and it never types anything or follows a link the account doesn't already render.
+- If the account has **no past or active orders**, there's nothing for the script to navigate to;
+  in that case ask the user to place one order first (or point it at a browser tab you've already
+  put on an order-detail page — `.../restaurant/order/{id}/details` — and it will use that instead
+  of navigating).
 
 **2. Capture the headers.**
 
@@ -125,14 +124,19 @@ npm install
 node scripts/export-token.js          # default target 127.0.0.1:18800
 ```
 
-This passively watches the page's own requests to `*.mrdfood.com`, lifts the auth header set off
-one of them, and writes `mr-d-mcp/.env.local` (chmod 600, gitignored). It never prints the
-credential value — only which header keys it captured and the bearer length.
+If the tab isn't already on an order-detail page, this navigates it there itself (via
+`/profile/orders`, following that account's own first order link), then reloads it to force a
+fresh batch of authenticated requests to `*.mrdfood.com`, lifts the auth header set off them, and
+writes `mr-d-mcp/.env.local` (chmod 600, gitignored). It never prints the credential value — only
+which header keys it captured and the bearer length.
 
 If it exits with "No logged-in mrd.com tab found," the CDP port isn't reachable or no mrd.com tab
-is open — recheck step 1. If it exits with "Could not capture auth headers in 12s," a tab is open
-but hasn't made an authenticated API call yet — ask the user to click into an order or the Orders
-list, then re-run.
+is open — recheck step 1. If it exits with "Could not find any order on /profile/orders," the
+account has no past or active orders to navigate to — place one order first, or manually open a
+tab on `.../restaurant/order/{id}/details` and re-run. If it exits with "Could not capture auth
+headers in 20s" after already reaching an order-detail page, the tab is most likely backgrounded —
+Chrome throttles timers on unfocused tabs even after the script's own `Page.bringToFront()` call —
+click the Chrome window to bring it to the front and re-run.
 
 **3. Load the credentials and build.**
 
