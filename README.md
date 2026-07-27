@@ -75,20 +75,68 @@ Set these before running:
 | `MRD_ALLOW_PAYMENT` | no | not a header — **arms `submit_payment`**. Set to `1` only to allow real charges; default LOCKED |
 | `GOOGLE_MAPS_API_KEY` | no | not a header — enables `set_delivery_address_by_text` (Google Places, Places enabled) |
 
-**Getting the values — the easy way:** with a logged-in mrd.com tab open in a CDP-exposed browser
-(`127.0.0.1:18800`), run:
+### Getting the credential values (step by step)
+
+This server does not log in for you. It reads header values off a browser session **you** are
+already logged into, so a real human has to complete the Mr D login (including any OTP/2FA) once.
+If you are an agent setting this up: **stop and ask the user to do the two manual steps below** —
+launching a debuggable Chrome and logging into mrd.com — you cannot do either yourself.
+
+**1. Ask the user to start a CDP-exposed Chrome and log in.**
+
+Ask them to run this in their own terminal (macOS example; adjust the binary path per OS):
 
 ```bash
-node scripts/export-token.js          # captures the header set → .env.local (chmod 600, gitignored)
-set -a; source .env.local; set +a     # load into the environment
+"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
+  --remote-debugging-port=18800 \
+  --user-data-dir="$(mktemp -d)" \
+  https://mrd.com
 ```
 
-The script captures passively from the page's own API traffic and never prints the credential. Open
-an order (so the order-status endpoint polls) if it reports it saw no API calls.
+- `--remote-debugging-port=18800` is what `scripts/export-token.js` connects to by default.
+- `--user-data-dir` with a fresh temp dir avoids colliding with the user's normal Chrome profile
+  (a normal already-running Chrome window does **not** have the debug port open — it has to be
+  launched fresh with this flag, or their regular Chrome closed first and relaunched with it).
+- Tell the user to **log into their real Mr D account in that window** (email/password, OTP —
+  whatever their account needs) and leave the tab open on mrd.com.
+- Ask them to open something that triggers order-status polling if capture fails below — e.g. the
+  Orders tab, or any past/active order's detail view. The capture script needs to observe at least
+  one authenticated API call, and the order-detail view polls automatically every ~1.5s.
+
+You can sanity-check the debug port is reachable before running the capture script:
+
+```bash
+curl -s http://127.0.0.1:18800/json/version | head -1   # should return browser/JSON metadata, not a connection error
+```
+
+**2. Capture the headers.**
+
+```bash
+cd mr-d-mcp
+npm install
+node scripts/export-token.js          # default target 127.0.0.1:18800
+```
+
+This passively watches the page's own requests to `*.mrdfood.com`, lifts the auth header set off
+one of them, and writes `mr-d-mcp/.env.local` (chmod 600, gitignored). It never prints the
+credential value — only which header keys it captured and the bearer length.
+
+If it exits with "No logged-in mrd.com tab found," the CDP port isn't reachable or no mrd.com tab
+is open — recheck step 1. If it exits with "Could not capture auth headers in 12s," a tab is open
+but hasn't made an authenticated API call yet — ask the user to click into an order or the Orders
+list, then re-run.
+
+**3. Load the credentials and build.**
+
+```bash
+set -a; source .env.local; set +a
+npm run build
+```
 
 **Security note:** because the scheme is **Basic**, `MRD_BEARER` is effectively a *near-static
-account credential*, not a short-lived token — treat `.env.local` as a secret, never commit it, and
-delete it when done. It stays valid until the account re-authenticates.
+account credential*, not a short-lived token — treat `.env.local` as a secret, never commit it,
+never print it, and delete it when done. It stays valid until the account re-authenticates
+(observed to survive a Friday→Monday gap unchanged).
 
 ## Run it (local stdio)
 
@@ -98,24 +146,85 @@ hosted server in between. "Anyone can use it" means anyone clones this repo and 
 their own logged-in Mr D account.
 
 ```bash
-npm install
-npm run build
 MRD_BEARER=... MRD_API_KEY=... MRD_USER_ID=... node dist/server.js
 ```
 
-Register it with an MCP client (e.g. Claude Code) as a **stdio** server pointing at
-`dist/server.js`, passing the `MRD_*` env vars (or `source .env.local` first — see above).
+In practice, once `.env.local` is populated (see above), just:
+
+```bash
+set -a; source .env.local; set +a
+node dist/server.js
+```
+
+### Registering with an MCP client (e.g. Claude Code)
+
+Add it as a local stdio server, pointing at the built entry point with the env vars from
+`.env.local` passed through. Example `claude mcp add` invocation:
+
+```bash
+claude mcp add mr-d -- env \
+  MRD_BEARER="$MRD_BEARER" MRD_API_KEY="$MRD_API_KEY" MRD_USER_ID="$MRD_USER_ID" \
+  node "$(pwd)/dist/server.js"
+```
+
+(Run this after `source .env.local` so the `$MRD_*` values are populated. Add
+`GOOGLE_MAPS_API_KEY=...` too if you want `set_delivery_address_by_text` available.) Or configure
+it manually in your client's MCP config with `command: node`, `args: ["<repo>/dist/server.js"]`,
+and `env` set to the `MRD_*` values.
+
+Optional env vars (`MRD_DEVICE_ID`, `MRD_CLIENT_ID`, `MRD_CLIENT_VERSION`,
+`MRD_CLIENT_BUILD_NUMBER`, `MRD_PLATFORM_VERSION`, `MRD_USER_AGENT`) are captured automatically by
+`export-token.js` when present in the browser traffic — no need to set them by hand.
 
 ## Placing an order (the gated flow)
 
+High-level order of tool calls, with what each one needs from the previous step's output:
+
 ```
-set_delivery_address(_by_text) → search_restaurants → get_menu → get_quote
-  → add_to_cart → checkout            # order now exists, UNPAID
-  → set_payment_method
-  → prepare_payment                    # returns confirmToken; charges nothing
-  → submit_payment(confirmToken)       # ONLY charges if MRD_ALLOW_PAYMENT=1 AND token matches
-  → get_order_status / track_delivery
+set_delivery_address(lat, lon)                       returns an address block
+  or set_delivery_address_by_text(query)              (needs GOOGLE_MAPS_API_KEY)
+       ↓ (address block feeds get_quote / add_to_cart)
+search_restaurants(lat, lon)                          returns restaurants, each with menu id(s)
+       ↓ (pick a restaurantId + menuId)
+get_menu(menuId)                                       returns items with section_id/item_id/variant_id
+       ↓ (pick items, build cartItem objects)
+get_quote(restaurantId, menuId, items, address)        optional — price without committing
+       ↓
+add_to_cart(restaurantId, menuId, address, item)       returns a cartId
+       ↓ (repeat add_to_cart per item; get_cart(cartId) to review)
+checkout(cartId)                                       order now exists, UNPAID — returns orderId
+       ↓
+set_payment_method(orderId)                            returns available saved cards (savedCardUuid)
+       ↓
+prepare_payment(orderId, savedCardUuid, address, ...)  READ-ONLY — returns a confirmToken, charges nothing
+       ↓
+submit_payment(..., confirmToken)                      ONLY charges if MRD_ALLOW_PAYMENT=1 AND token matches
+       ↓
+get_order_status(orderId) / track_delivery(orderId)    poll for payment state, ETA, driver
 ```
+
+### Example: browsing menus and restaurants only (no cart, no order — fully safe)
+
+This subset needs no arming flag and creates nothing server-side:
+
+1. `set_delivery_address({ lat: -33.9249, lon: 18.4241 })` (or `set_delivery_address_by_text({ query: "..." })`)
+2. `search_restaurants({ lat: -33.9249, lon: 18.4241 })` — note a restaurant's `menuId` from the response
+3. `get_menu({ menuId })` — note `section_id` / `item_id` / `variant_id` for items you want
+4. `get_quote({ restaurantId, menuId, items: [{ section_id, item_id, variant_id, quantity: 1 }], address })`
+
+### Example: checking an existing order
+
+If you already have an `orderId` (from a prior `checkout` call, or one the user gives you):
+
+1. `get_order_status({ orderId })` — payment state, totals, ETA
+2. `track_delivery({ orderId })` — delivery status, driver, ETA
+
+Both are read-only and safe to call anytime.
+
+**Stop before `submit_payment`.** Everything through `checkout` and `prepare_payment` is safe to
+run freely — nothing charges until `submit_payment` is called with a matching `confirmToken` AND
+`MRD_ALLOW_PAYMENT=1` is set. Do not set that env var or call `submit_payment` unless the user has
+explicitly asked you to place a real, paid order.
 
 ## Layout
 
