@@ -1,7 +1,7 @@
 {
   "name": "mr-d-mcp",
   "version": "0.3.0",
-  "private": true,
+  "license": "MIT",
   "description": "MCP server exposing Mr D food ordering to an agent (search/browse/quote/cart/checkout/pay/track). submit_payment is behind a two-lock gate (confirm-token + MRD_ALLOW_PAYMENT=1); default LOCKED. See README.",
   "type": "module",
   "bin": {

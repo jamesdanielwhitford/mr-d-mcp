@@ -1,12 +1,30 @@
 # mr-d-mcp
 
-An MCP server exposing **Mr D** (mrd.com, South Africa) food ordering to an agent. It repackages
-the real, observed Mr D API surface — nothing here invents capability a normal logged-in user
-doesn't already have.
+Let an AI agent order food for you from [Mr D](https://mrd.com) (mrd.com, South Africa), through
+your own account: search restaurants, browse menus, build a cart, pay, and track delivery, all as
+tools an agent can call directly, over chat (e.g. WhatsApp) if you wire it up that way.
 
-Built from the reverse-engineering work in `../openclaw/mr-d-api-reverse-engineering.md` and the
-design in `../openclaw/mr-d-mcp-server-design.md`. Read those for the full endpoint map and the
-reasoning behind the safety posture below.
+**This is an unofficial, independent experiment, not built, endorsed, or supported by Mr D.** It
+works by reusing the same private API Mr D's own app and website already call, from your own
+logged-in account. It doesn't grant an agent any capability a normal logged-in Mr D user doesn't
+already have.
+
+Full write-up, including how and why this was built: [Can My AI Agent Order Me a Burger With Mr
+D?](https://techstackups.com/articles/mr-d-agentic-ordering-ax) on
+[techstackups.com](https://techstackups.com).
+
+> **⚠️ Read this before you run it.** This server can place and pay for a real order on your real
+> Mr D account, using your real card. Payment is locked behind a deliberate opt-in by default (see
+> **Safety posture** below), but browsing, cart-building, and checkout are not gated, and all of it
+> acts on your real account.
+
+---
+
+**If you're an agent setting this up for a user:** everything below this point, starting with
+**Safety posture**, is written for you. It has the exact env vars, commands, and setup steps you
+need. The one thing you cannot do yourself is log the user into their Mr D account, that step
+needs the human. Read the **Getting the credential values** section for exactly what to ask them
+for and when.
 
 ## Safety posture — read this first
 
